@@ -1,5 +1,5 @@
-
-
+import { io } from "socket.io-client";
+import { useEffect } from "react";
 import { useState } from "react";
 import SmartHospitalDashboard from "./SmartHospitalDashboard";
 
@@ -220,6 +220,8 @@ const NAV = [
   { id:"beds",         label:"Bed Status",    icon:"🛏️" },
   { id:"appointments", label:"Appointments",  icon:"📅" },
   { id:"patients",     label:"Patients",      icon:"🧑‍⚕️" },
+  { id:"attendance", label:"Attendance", icon:"📸" },
+  { id:"security", label:"Security", icon:"🎥" },
 ];
 
 function Navbar({ page, setPage }) {
@@ -692,6 +694,384 @@ function PatientsPage() {
   );
 }
 
+function AttendancePage() {
+  const [records,  setRecords]  = useState([]);
+  const [lastSeen, setLastSeen] = useState(null);
+  const [connected,setConnected]= useState(false);
+
+  useEffect(()=>{
+    // fetch existing records on load
+    fetch("http://localhost:5001/attendance")
+      .then(r=>r.json())
+      .then(data=>setRecords(data))
+      .catch(()=>{});
+
+    const socket = io("http://localhost:5001",{
+      transports:["polling","websocket"]
+    });
+
+    socket.on("connect",    ()=>setConnected(true));
+    socket.on("disconnect", ()=>setConnected(false));
+
+    // live update when Pi recognises a face
+    socket.on("attendanceUpdate", (data)=>{
+      setRecords(data.allRecords);
+      setLastSeen(data.record);
+    });
+
+    return ()=>socket.disconnect();
+  },[]);
+
+  const today    = new Date().toISOString().split("T")[0];
+  const todayRec = records.filter(r=>r.date===today);
+
+  return (
+    <div style={{ maxWidth:1280, margin:"0 auto", padding:"32px 20px 60px" }}>
+      <SectionTitle title="Attendance"
+        subtitle="Face recognition · Pi Camera · LBPH Model · Real-time clock-in"
+        accent={C.violet}/>
+
+      {/* Stats row */}
+      <div style={{ display:"grid",
+        gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",
+        gap:12, marginBottom:28 }}>
+        <StatCard icon="📅" label="Today"      value={todayRec.length} color={C.violet} delay={0}/>
+        <StatCard icon="✅" label="Present"    value={records.filter(r=>r.status==="present").length} color={C.emerald} delay={60}/>
+        <StatCard icon="📋" label="Total Log"  value={records.length}  color={C.cyan}   delay={120}/>
+        <StatCard icon="📡" label="Pi Camera"
+          value={connected?"LIVE":"OFF"}
+          color={connected?C.emerald:C.red} delay={180}/>
+      </div>
+
+      {/* Last recognised banner */}
+      {lastSeen && (
+        <div style={{
+          background:`${C.violet}12`,
+          border:`1px solid ${C.violet}40`,
+          borderLeft:`3px solid ${C.violet}`,
+          borderRadius:12, padding:"16px 20px", marginBottom:24,
+          animation:"fadeUp .4s ease both",
+          display:"flex", alignItems:"center", gap:14,
+        }}>
+          <span style={{ fontSize:34 }}>📸</span>
+          <div>
+            <p style={{ fontFamily:"'DM Mono',monospace", fontSize:10,
+              fontWeight:700, color:C.violet, letterSpacing:2,
+              textTransform:"uppercase", marginBottom:4 }}>
+              Face Recognised
+            </p>
+            <p style={{ fontFamily:"'Outfit',sans-serif", fontWeight:800,
+              fontSize:18, color:C.text, marginBottom:2 }}>
+              {lastSeen.name}
+            </p>
+            <p style={{ fontFamily:"'DM Mono',monospace", fontSize:11,
+              fontWeight:600, color:C.muted }}>
+              Clocked in at <span style={{ color:C.cyan }}>{lastSeen.time}</span>
+              &nbsp;·&nbsp;{lastSeen.date}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Attendance table */}
+      <div style={{ background:C.card, border:`1px solid ${C.border}`,
+        borderRadius:12, overflow:"hidden" }}>
+
+        {/* Table header */}
+        <div style={{ display:"grid",
+          gridTemplateColumns:"1fr 120px 140px 110px",
+          padding:"12px 20px", background:C.surface,
+          borderBottom:`1px solid ${C.border}` }}>
+          {["Name","Date","Clock-in Time","Status"].map(h=>(
+            <p key={h} style={{ fontFamily:"'DM Mono',monospace", fontSize:10,
+              fontWeight:700, color:C.muted,
+              letterSpacing:1.3, textTransform:"uppercase" }}>{h}</p>
+          ))}
+        </div>
+
+        {/* Empty state */}
+        {records.length===0 ? (
+          <div style={{ padding:"40px", textAlign:"center" }}>
+            <p style={{ fontFamily:"'DM Mono',monospace", fontSize:12,
+              fontWeight:600, color:C.muted }}>
+              📷 No records yet — waiting for face recognition...
+            </p>
+          </div>
+        ) : (
+          [...records].reverse().map((r,i)=>(
+            <div key={i} style={{
+              display:"grid",
+              gridTemplateColumns:"1fr 120px 140px 110px",
+              padding:"13px 20px",
+              borderBottom: i<records.length-1
+                ? `1px solid ${C.border}` : "none",
+              background: i%2===0 ? "transparent" : "#ffffff03",
+              animation:`fadeUp .3s ease ${i*40}ms both`,
+            }}>
+              {/* Name + avatar */}
+              <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+                <Avatar name={r.name} size={34}/>
+                <p style={{ fontFamily:"'Outfit',sans-serif", fontWeight:700,
+                  fontSize:13, color:C.text }}>{r.name}</p>
+              </div>
+              <p style={{ fontFamily:"'DM Mono',monospace", fontSize:11,
+                fontWeight:600, color:C.muted, alignSelf:"center" }}>{r.date}</p>
+              <p style={{ fontFamily:"'DM Mono',monospace", fontSize:12,
+                fontWeight:700, color:C.cyan, alignSelf:"center" }}>{r.time}</p>
+              <div style={{ alignSelf:"center" }}>
+                <StatusDot status={r.status}/>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SecurityPage() {
+  const [motionLog,  setMotionLog]  = useState([]);
+  const [lastMotion, setLastMotion] = useState(null);
+  const [connected,  setConnected]  = useState(false);
+  const [streamOk,   setStreamOk]   = useState(true);
+
+  // ── replace with your Pi's IP ──
+ const PI_IP      = "10.22.0.249";
+const STREAM_URL = `http://10.22.0.249:5050/video_feed`;
+
+  useEffect(()=>{
+    fetch("http://localhost:5001/motion")
+      .then(r=>r.json())
+      .then(data=>setMotionLog(data))
+      .catch(()=>{});
+
+    const socket = io("http://localhost:5001",{
+      transports:["polling","websocket"]
+    });
+
+    socket.on("connect",    ()=>setConnected(true));
+    socket.on("disconnect", ()=>setConnected(false));
+
+    socket.on("motionUpdate", (data)=>{
+      if (data.allRecords) setMotionLog(data.allRecords);
+      if (data.record)     setLastMotion(data.record);
+    });
+
+    return ()=>socket.disconnect();
+  },[]);
+
+  const today      = new Date().toISOString().split("T")[0];
+  const todayCount = motionLog.filter(r=>r.date===today).length;
+
+  return (
+    <div style={{ maxWidth:1280, margin:"0 auto", padding:"32px 20px 60px" }}>
+
+      {/* Header */}
+      <div style={{ display:"flex", justifyContent:"space-between",
+        alignItems:"flex-start", flexWrap:"wrap", gap:12, marginBottom:22 }}>
+        <SectionTitle title="Security & Footage"
+          subtitle="Pi Camera · Motion Detection · Live Stream"
+          accent={C.rose}/>
+        <button onClick={()=>{
+          fetch("http://localhost:5001/motion",{ method:"DELETE" })
+            .then(r=>r.json())
+            .then(()=>{ setMotionLog([]); setLastMotion(null); })
+            .catch(err=>console.log(err));
+        }} style={{
+          background:"none", border:`1px solid ${C.red}44`,
+          borderRadius:8, padding:"7px 16px",
+          fontFamily:"'DM Mono',monospace", fontWeight:700,
+          fontSize:11, color:C.red, cursor:"pointer", letterSpacing:1,
+        }}>🗑 Clear Log</button>
+      </div>
+
+      {/* Stats */}
+      <div style={{ display:"grid",
+        gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",
+        gap:12, marginBottom:24 }}>
+        <StatCard icon="🚶" label="Today Events"
+          value={todayCount}       color={C.rose}    delay={0}/>
+        <StatCard icon="📋" label="Total Log"
+          value={motionLog.length} color={C.amber}   delay={60}/>
+        <StatCard icon="📡" label="Socket"
+          value={connected?"LIVE":"OFF"}
+          color={connected?C.emerald:C.red} delay={120}/>
+        <StatCard icon="🎥" label="Stream"
+          value={streamOk?"ONLINE":"OFFLINE"}
+          color={streamOk?C.emerald:C.red}  delay={180}/>
+      </div>
+
+      {/* Live stream + motion log side by side */}
+      <div style={{ display:"grid",
+        gridTemplateColumns:"1fr 380px", gap:16,
+        marginBottom:24 }}>
+
+        {/* ── Live stream panel ── */}
+        <div style={{ background:C.card, border:`1px solid ${C.border}`,
+          borderTop:`2px solid ${C.rose}`,
+          borderRadius:12, overflow:"hidden" }}>
+          <div style={{ padding:"12px 18px",
+            borderBottom:`1px solid ${C.border}`,
+            display:"flex", justifyContent:"space-between",
+            alignItems:"center" }}>
+            <p style={{ fontFamily:"'DM Mono',monospace", fontSize:10,
+              fontWeight:700, letterSpacing:2,
+              textTransform:"uppercase", color:C.rose }}>
+              🎥 Live Camera Feed
+            </p>
+            <div style={{ display:"flex", alignItems:"center", gap:6,
+              fontFamily:"'DM Mono',monospace", fontSize:11,
+              fontWeight:700, color: streamOk ? C.emerald : C.red }}>
+              <span style={{ width:7, height:7, borderRadius:"50%",
+                background: streamOk ? C.emerald : C.red,
+                boxShadow:`0 0 6px ${streamOk ? C.emerald : C.red}`,
+                animation: streamOk ? "blink 1.5s infinite" : "none" }}/>
+              {streamOk ? "LIVE" : "OFFLINE"}
+            </div>
+          </div>
+
+          {/* Stream */}
+          <div style={{ background:"#000", position:"relative" }}>
+            {streamOk ? (
+              <img
+                src={STREAM_URL}
+                alt="Live Security Feed"
+                style={{ width:"100%", maxHeight:420,
+                  objectFit:"contain", display:"block" }}
+                onError={()=>setStreamOk(false)}
+              />
+            ) : (
+              <div style={{ height:300, display:"flex",
+                alignItems:"center", justifyContent:"center",
+                flexDirection:"column", gap:10 }}>
+                <span style={{ fontSize:36 }}>📷</span>
+                <p style={{ fontFamily:"'DM Mono',monospace",
+                  fontSize:12, fontWeight:600, color:C.muted }}>
+                  Stream offline
+                </p>
+                <p style={{ fontFamily:"'DM Mono',monospace",
+                  fontSize:10, color:"#1a3040" }}>
+                  Run python3 motion_stream.py on the Pi
+                </p>
+                <button onClick={()=>setStreamOk(true)} style={{
+                  background:"none",
+                  border:`1px solid ${C.rose}44`,
+                  borderRadius:8, padding:"6px 14px",
+                  fontFamily:"'DM Mono',monospace",
+                  fontWeight:700, fontSize:11,
+                  color:C.rose, cursor:"pointer",
+                }}>↺ Retry</button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* ── Motion alert log ── */}
+        <div style={{ background:C.card, border:`1px solid ${C.border}`,
+          borderTop:`2px solid ${C.amber}`,
+          borderRadius:12, overflow:"hidden",
+          display:"flex", flexDirection:"column" }}>
+          <div style={{ padding:"12px 18px",
+            borderBottom:`1px solid ${C.border}` }}>
+            <p style={{ fontFamily:"'DM Mono',monospace", fontSize:10,
+              fontWeight:700, letterSpacing:2,
+              textTransform:"uppercase", color:C.amber }}>
+              🚨 Motion Event Log
+            </p>
+          </div>
+
+          <div style={{ flex:1, overflowY:"auto", maxHeight:420 }}>
+            {motionLog.length===0 ? (
+              <div style={{ padding:"30px", textAlign:"center" }}>
+                <p style={{ fontFamily:"'DM Mono',monospace",
+                  fontSize:12, fontWeight:600, color:C.muted }}>
+                  No motion events yet
+                </p>
+              </div>
+            ) : (
+             [...motionLog].reverse().map((r,i)=>(
+  <div key={i} style={{
+    display:"flex", alignItems:"center", gap:10,
+    padding:"10px 16px",
+    borderBottom:`1px solid ${C.border}`,
+    background: i===0 ? `${C.amber}08` : "transparent",
+    animation: i===0 ? "fadeUp .3s ease both" : "none",
+  }}>
+    {/* icon based on type */}
+    <span style={{ fontSize:18, flexShrink:0 }}>
+      {r.type==="person" ? "🚶" : r.type==="animal" ? "🐾" : "📦"}
+    </span>
+    <div style={{ flex:1 }}>
+      <p style={{
+        fontFamily:"'DM Mono',monospace", fontSize:12, fontWeight:700,
+        color: r.type==="person" ? C.rose :
+               r.type==="animal" ? C.amber : C.cyan,
+      }}>
+        {r.label || "Movement Detected"}
+      </p>
+      <p style={{ fontFamily:"'DM Mono',monospace",
+        fontSize:10, fontWeight:600, color:C.muted }}>
+        {r.date} · {r.time}
+      </p>
+    </div>
+    {/* type badge */}
+    <span style={{
+      fontFamily:"'DM Mono',monospace", fontSize:9, fontWeight:700,
+      color: r.type==="person" ? C.rose :
+             r.type==="animal" ? C.amber : C.cyan,
+      background: r.type==="person" ? `${C.rose}18` :
+                  r.type==="animal" ? `${C.amber}18` : `${C.cyan}18`,
+      border:`1px solid ${r.type==="person" ? C.rose :
+              r.type==="animal" ? C.amber : C.cyan}40`,
+      borderRadius:6, padding:"2px 8px", flexShrink:0,
+    }}>
+      {r.type ? r.type.toUpperCase() : "MOTION"}
+    </span>
+    {i===0 && (
+      <span style={{
+        fontFamily:"'DM Mono',monospace", fontSize:9, fontWeight:700,
+        color:C.emerald, background:`${C.emerald}18`,
+        border:`1px solid ${C.emerald}40`,
+        borderRadius:6, padding:"2px 8px", flexShrink:0,
+      }}>LATEST</span>
+    )}
+  </div>
+))
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Last motion banner */}
+      {lastMotion && (
+        <div style={{
+          background:`${C.amber}10`,
+          border:`1px solid ${C.amber}40`,
+          borderLeft:`3px solid ${C.amber}`,
+          borderRadius:12, padding:"14px 20px",
+          display:"flex", alignItems:"center", gap:14,
+          animation:"fadeUp .4s ease both",
+        }}>
+          <span style={{ fontSize:28 }}>🚨</span>
+          <div>
+            <p style={{ fontFamily:"'DM Mono',monospace", fontSize:10,
+              fontWeight:700, color:C.amber, letterSpacing:2,
+              textTransform:"uppercase", marginBottom:3 }}>
+              Last Motion Event
+            </p>
+            <p style={{ fontFamily:"'DM Mono',monospace", fontSize:12,
+              fontWeight:700, color:C.text }}>
+              Movement detected at{" "}
+              <span style={{ color:C.amber }}>{lastMotion.time}</span>
+              {" "}·{" "}{lastMotion.date}
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function App() {
   const [page, setPage] = useState("home");
 
@@ -703,6 +1083,8 @@ export default function App() {
       case "beds":         return <BedsPage/>;
       case "appointments": return <AppointmentsPage/>;
       case "patients":     return <PatientsPage/>;
+      case "attendance": return <AttendancePage/>;
+      case "security": return <SecurityPage/>;
       default:             return <HomePage setPage={setPage}/>;
     }
   };
